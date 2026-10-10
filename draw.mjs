@@ -16,10 +16,18 @@
  *   node draw.mjs push                send it to origin in steps GitHub counts in full
  *
  * `build` replaces the current branch's history (git fast-import into a fresh
- * ref), so a re-run after changing a drawing needs a force push.
+ * ref), so a re-run after changing a drawing needs a force push. By default it
+ * covers every finished year (and 2026, drawn by hand before the bot).
+ *
+ * From 2027 on, bot.mjs keeps the graph going in this repository, only ever
+ * appending: the current year is drawn day by day as a light sketch (one commit
+ * a pixel), and on 1 January the finished year is inked, each pixel topped up
+ * to its final shade (its number + FUTURE_ICONS). The drawings live here;
+ * bot.mjs imports them.
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 const AUTHOR = 'Paul Wojtowicz <social@pixlove.org>';
 /** Commits per day for shades 1–4. GitHub picks the shades itself from the counts, so these may need tuning once seen live. */
@@ -29,6 +37,7 @@ const EXISTING = { '2026-03-27': 1, '2026-11-07': 3, '2026-11-08': 1 };
 const FIRST_YEAR = 1990;
 /** Seconds added to every drawing commit's time; bump it to get new hashes for a re-send (see pushInSteps). */
 const SALT = 1;
+/** The last year drawn by `build` before the bot: from the year after it, a year reaches this repository only once it is over. */
 const LAST_YEAR = 2026;
 
 const DIGITS = {
@@ -96,6 +105,24 @@ const GAME_ICONS = [
   ['..#....', '.###...', '.#h#.##', '.###.##', '##h##h#', '#######', '#######'], // city
   ['..###..', '..#h#..', '...#...', '.#####.', '...#...', '..#.#..', '.#...#.'], // troopling
 ];
+/**
+ * 2027 on, one per year in order (then round again): the year's number + an
+ * icon of the Pixlove thing the year is about. Change an entry any time before
+ * the year's 1 January, when bot.mjs inks it for good.
+ */
+const FUTURE_ICONS = [
+  ['egg', ['..###..', '.#hhh#.', '#hhhhh#', '#h+h+h#', '#hhhhh#', '.#hhh#.', '..###..']], // 2027 Pet
+  ['plane', ['...#...', '..###..', '#######', '.##h##.', '...#...', '..###..', '.......']], // 2028 Air
+  ['gem', ['.#####.', '#h#h#h#', '#######', '.#+++#.', '..#+#..', '...#...', '.......']], // 2029 Gem Blocks
+  ['crown', ['#..#..#', '##.#.##', '#######', '#h#h#h#', '#######', '.......', '.......']], // 2030
+  ['trophy', ['#######', '##hhh##', '.#hhh#.', '..###..', '...#...', '..###..', '.#####.']], // 2031 challenges
+  ['flag', ['#####..', '#hhh##.', '#####..', '#......', '#......', '#......', '#......']], // 2032
+  ['cat', ['#.....#', '##...##', '#######', '#h###h#', '#######', '.#####.', '.......']], // 2033
+  ['tree', ['...#...', '..###..', '.#####.', '..###..', '.#####.', '...#...', '...#...']], // 2034
+  ['sun', ['#..#..#', '.#####.', '.#hhh#.', '##hhh##', '.#hhh#.', '.#####.', '#..#..#']], // 2035
+  ['ghost', ['..###..', '.#####.', '##h#h##', '#######', '#######', '#######', '#.#.#.#']], // 2036
+];
+const futureIcon = (year) => FUTURE_ICONS[(year - LAST_YEAR - 1) % FUTURE_ICONS.length];
 const PENCIL = ['.....##', '....###', '...###.', '..###..', '.###...', 'hh.....', 'h......'];
 
 /** Puts `rows` at column `x0`: `#` → dark, `h` → light, `+` → mid (shades 1–4). */
@@ -137,6 +164,10 @@ function drawing(year) {
   } else if (year === 2026) {
     let x = 2;
     [...'PIXLOVE'].forEach((ch, i) => { stamp(cells, LETTERS[ch], x, i < 3 ? 2 : 4); x += LETTERS[ch][0].length + 1; });
+  } else {
+    let x = 13;
+    for (const d of String(year)) { stamp(cells, DIGITS[d], x, 3); x += 6; }
+    stamp(cells, futureIcon(year)[1], x + 2, 4);
   }
   return cells;
 }
@@ -147,8 +178,7 @@ const iso = (t) => new Date(t).toISOString().slice(0, 10);
 const gridStart = (year) => { const j = Date.UTC(year, 0, 1); return j - new Date(j).getUTCDay() * DAY; };
 
 /** date → shade for the years asked, only days inside the year and before today. */
-function shades(years) {
-  const today = iso(Date.now());
+function shades(years, today = iso(Date.now())) {
   const out = new Map();
   for (const year of years) {
     const start = gridStart(year);
@@ -162,10 +192,11 @@ function shades(years) {
   return out;
 }
 
-function preview(years) {
-  const map = shades(years);
+/** ASCII of the years' whole pictures (today = '9999-12-31'), or as drawn up to `today`. */
+function preview(years, today = '9999-12-31') {
+  const map = shades(years, today);
   for (const year of years) {
-    const name = year <= 2021 ? ERA_ICONS[year - FIRST_YEAR][0] : '';
+    const name = year <= 2021 ? ERA_ICONS[year - FIRST_YEAR][0] : year > LAST_YEAR ? futureIcon(year)[0] : '';
     console.log(`\n${year} ${name}`);
     const start = gridStart(year);
     for (let row = 0; row < 7; row++) {
@@ -225,9 +256,16 @@ function pushInSteps() {
   }
 }
 
-const [cmd, ...args] = process.argv.slice(2);
-const years = args.length ? args.map(Number) : Array.from({ length: LAST_YEAR - FIRST_YEAR + 1 }, (_, i) => FIRST_YEAR + i);
-if (cmd === 'preview') preview(years);
-else if (cmd === 'build') build(years);
-else if (cmd === 'push') pushInSteps();
-else { console.error('usage: node draw.mjs preview|build [year...] | push'); process.exit(1); }
+/** The last year this repository holds: 2026, then each year once it is over. */
+const lastClosedYear = (today = iso(Date.now())) => Math.max(LAST_YEAR, Number(today.slice(0, 4)) - 1);
+
+export { AUTHOR, DAY, LAST_YEAR, LEVEL_COMMITS, PUSH_STEP, SALT, drawing, futureIcon, gridStart, iso, lastClosedYear, preview, shades };
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const [cmd, ...args] = process.argv.slice(2);
+  const years = args.length ? args.map(Number) : Array.from({ length: lastClosedYear() - FIRST_YEAR + 1 }, (_, i) => FIRST_YEAR + i);
+  if (cmd === 'preview') preview(years);
+  else if (cmd === 'build') build(years);
+  else if (cmd === 'push') pushInSteps();
+  else { console.error('usage: node draw.mjs preview|build [year...] | push'); process.exit(1); }
+}

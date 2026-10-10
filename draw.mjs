@@ -11,6 +11,7 @@
  * column 0 is the week holding 1 January.
  *
  *   node draw.mjs preview [year...]   ASCII preview of the years (all by default)
+ *   node draw.mjs live 2027           ASCII of a year's live picture (PIXLOVE)
  *   node draw.mjs build [year...]     rebuild the repo's history: one empty commit
  *                                     per needed contribution, then README.md
  *   node draw.mjs push                send it to origin in steps GitHub counts in full
@@ -19,11 +20,11 @@
  * ref), so a re-run after changing a drawing needs a force push. By default it
  * covers every finished year (and 2026, drawn by hand before the bot).
  *
- * From 2027 on, bot.mjs keeps the graph going in this repository, only ever
- * appending: the current year is drawn day by day as a light sketch (one commit
- * a pixel), and on 1 January the finished year is inked, each pixel topped up
- * to its final shade (its number + FUTURE_ICONS). The drawings live here;
- * bot.mjs imports them.
+ * From 2027 on, a bot keeps the graph going: the current year says PIXLOVE
+ * (liveDrawing), drawn a day at a time in a repository of its own
+ * (pixloveorg/pixel-graph-live). On 1 January the finished year gets its own
+ * picture here (drawing(): its number + FUTURE_ICONS), only ever appended, and
+ * the live repository is deleted and begins again with the new year.
  */
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -177,12 +178,17 @@ const iso = (t) => new Date(t).toISOString().slice(0, 10);
 /** The Sunday on or before 1 January: column 0, row 0. */
 const gridStart = (year) => { const j = Date.UTC(year, 0, 1); return j - new Date(j).getUTCDay() * DAY; };
 
-/** date → shade for the years asked, only days inside the year and before today. */
-function shades(years, today = iso(Date.now())) {
+/** The current year's picture, 2027 on, while the year lasts: PIXLOVE, as 2026's. */
+function liveDrawing(year) {
+  return year > LAST_YEAR ? drawing(LAST_YEAR) : [];
+}
+
+/** date → shade for the years asked, only days inside the year and before today. `picture`: drawing or liveDrawing. */
+function shades(years, today = iso(Date.now()), picture = drawing) {
   const out = new Map();
   for (const year of years) {
     const start = gridStart(year);
-    for (const [col, row, shade] of drawing(year)) {
+    for (const [col, row, shade] of picture(year)) {
       const t = start + (col * 7 + row) * DAY;
       const day = iso(t);
       if (new Date(t).getUTCFullYear() !== year || day >= today) continue;
@@ -193,8 +199,8 @@ function shades(years, today = iso(Date.now())) {
 }
 
 /** ASCII of the years' whole pictures (today = '9999-12-31'), or as drawn up to `today`. */
-function preview(years, today = '9999-12-31') {
-  const map = shades(years, today);
+function preview(years, today = '9999-12-31', picture = drawing) {
+  const map = shades(years, today, picture);
   for (const year of years) {
     const name = year <= 2021 ? ERA_ICONS[year - FIRST_YEAR][0] : year > LAST_YEAR ? futureIcon(year)[0] : '';
     console.log(`\n${year} ${name}`);
@@ -259,13 +265,14 @@ function pushInSteps() {
 /** The last year this repository holds: 2026, then each year once it is over. */
 const lastClosedYear = (today = iso(Date.now())) => Math.max(LAST_YEAR, Number(today.slice(0, 4)) - 1);
 
-export { AUTHOR, DAY, LAST_YEAR, LEVEL_COMMITS, PUSH_STEP, SALT, drawing, futureIcon, gridStart, iso, lastClosedYear, preview, shades };
+export { AUTHOR, DAY, LAST_YEAR, LEVEL_COMMITS, PUSH_STEP, SALT, drawing, futureIcon, gridStart, iso, lastClosedYear, liveDrawing, preview, shades };
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [cmd, ...args] = process.argv.slice(2);
   const years = args.length ? args.map(Number) : Array.from({ length: lastClosedYear() - FIRST_YEAR + 1 }, (_, i) => FIRST_YEAR + i);
   if (cmd === 'preview') preview(years);
+  else if (cmd === 'live') preview(years, undefined, liveDrawing);
   else if (cmd === 'build') build(years);
   else if (cmd === 'push') pushInSteps();
-  else { console.error('usage: node draw.mjs preview|build [year...] | push'); process.exit(1); }
+  else { console.error('usage: node draw.mjs preview|live|build [year...] | push'); process.exit(1); }
 }
